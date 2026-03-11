@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JNTUH Academic Results Portal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Noto+Serif:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .font-serif {
+            font-family: 'Noto Serif', serif;
+        }
+        @media print {
+            .print-hidden { display: none !important; }
+            body { background-color: white !important; }
+            .shadow-xl, .shadow-lg, .shadow-2xl { box-shadow: none !important; }
+            .border-slate-200 { border-color: #e2e8f0 !important; }
+            .min-h-screen { min-height: auto !important; }
+            .py-8 { padding-top: 0 !important; padding-bottom: 0 !important; }
+            
+            /* FORCE HORIZONTAL GRID IN PRINT - MATCHING Reference image_4de39e */
+            .student-info-grid {
+                display: grid !important;
+                grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+                gap: 0 !important;
+                border: 1px solid #e2e8f0 !important;
+            }
+            .info-box {
+                border: 0.5px solid #f1f5f9 !important;
+                padding: 12px !important;
+            }
+            .info-box.wide {
+                grid-column: span 2 / span 2 !important;
+            }
+            
+            .header-container { border: none !important; padding: 20px 0 !important; }
+            .university-name { white-space: nowrap !important; font-size: 16pt !important; }
+            
+            /* Page break logic for "Print All" */
+            .semester-page {
+                page-break-after: always;
+            }
+            .semester-page:last-child {
+                page-break-after: auto;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-900">
+
+    <div id="app">
+        <!-- Initial Loader -->
+        <div class="flex flex-col items-center justify-center min-h-screen bg-white">
+            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-slate-900 mb-4"></div>
+            <p class="text-slate-500 font-bold text-sm uppercase tracking-widest text-center px-4">Initializing Academic Portal...</p>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // FIREBASE CONFIGURATION
+        const firebaseConfig = {
+            apiKey: "AIzaSyDbKyWrPRF6Y3TXrNx7GJzptQI05dzfmVM",
+            authDomain: "jntuhucemb-results.firebaseapp.com",
+            databaseURL: "https://jntuhucemb-results-default-rtdb.firebaseio.com",
+            projectId: "jntuhucemb-results",
+            storageBucket: "jntuhucemb-results.firebasestorage.app",
+            messagingSenderId: "902006592433",
+            appId: "1:902006592433:web:d32a89ce6395ad3e78a390",
+            measurementId: "G-PNFX9J9VHV"
+        };
+        
+        const appId = "jntuh-ucemb-results"; 
+        const firebaseApp = initializeApp(firebaseConfig);
+        const auth = getAuth(firebaseApp);
+        const db = getFirestore(firebaseApp);
+
+        const GRADE_POINTS = { "O": 10, "A+": 9, "A": 8, "B+": 7, "B": 6, "C": 5, "F": 0, "AB": 0 };
+        const GRADE_COLORS = {
+            "O": "text-emerald-600", "A+": "text-green-600", "A": "text-blue-700",
+            "B+": "text-indigo-600", "B": "text-teal-600", "C": "text-orange-600",
+            "P": "text-amber-600", "F": "text-red-600", "AB": "text-slate-500"
+        };
+
+        // APP STATE
+        let state = {
+            user: null,
+            currentStudent: null,
+            selectedSem: '',
+            loading: false,
+            error: '',
+            view: 'search'
+        };
+
+        // --- RENDER LOGIC ---
+        function render() {
+            const appContainer = document.getElementById('app');
+            if (!appContainer || !state.user) return;
+
+            if (state.view === 'admin') renderAdmin(appContainer);
+            else if (state.view === 'result' && state.currentStudent) renderResults(appContainer);
+            else renderSearch(appContainer);
+        }
+
+        function renderSearch(container) {
+            container.innerHTML = `
+                <div class="min-h-screen bg-white flex flex-col items-center justify-center p-4">
+                    <div class="w-full max-w-2xl">
+                        <div class="border border-slate-900 rounded-lg p-12 md:p-20 flex flex-col items-center justify-center bg-white relative shadow-2xl">
+                            <h1 class="text-3xl md:text-4xl font-bold mb-12 tracking-wide text-slate-900 text-center uppercase">Academic Result</h1>
+                            
+                            <form id="searchForm" class="w-full flex flex-col items-center gap-12">
+                                <input 
+                                    type="text" 
+                                    id="hallTicketInput"
+                                    placeholder="Enter hallticket no"
+                                    class="w-full max-w-md bg-slate-50 border border-slate-300 rounded-md py-4 px-4 text-center text-slate-900 outline-none focus:border-slate-900 text-xl uppercase font-bold tracking-widest"
+                                    required
+                                    autocomplete="off"
+                                >
+                                <button type="submit" id="submitBtn" class="bg-slate-900 hover:bg-slate-800 text-white font-medium py-3.5 px-14 rounded-md transition-all text-xl shadow-lg active:scale-95 min-w-[200px]">Result</button>
+                            </form>
+                            <div id="searchError" class="absolute bottom-6 text-red-600 text-[10px] font-bold uppercase h-4 text-center w-full"></div>
+                        </div>
+
+                        <div class="mt-8 flex justify-between items-start opacity-70">
+                            <div class="space-y-2 ml-2 text-slate-500 font-serif text-[14px]">
+                                <p>Includes RCRV Results</p>
+                                <p>Supports R22 / R21 / R18 Regulation</p>
+                            </div>
+                            <button id="adminBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-500 px-3 py-1.5 rounded text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
+                                <i class="fas fa-cog"></i> Admin
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('searchForm').addEventListener('submit', handleSearch);
+            document.getElementById('adminBtn').addEventListener('click', () => { state.view = 'admin'; render(); });
+        }
+
+        async function handleSearch(e) {
+            e.preventDefault();
+            const ht = document.getElementById('hallTicketInput').value.toUpperCase().trim();
+            const btn = document.getElementById('submitBtn');
+            const errDiv = document.getElementById('searchError');
+            if (!ht) return;
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
+            errDiv.innerText = '';
+
+            try {
+                const docSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', ht));
+                if (docSnap.exists()) {
+                    state.currentStudent = docSnap.data();
+                    state.selectedSem = state.currentStudent.results[0]?.semester || '';
+                    state.view = 'result';
+                    render();
+                } else {
+                    errDiv.innerText = 'Record not found in database.';
+                    btn.disabled = false;
+                    btn.innerText = 'Result';
+                }
+            } catch (err) {
+                errDiv.innerText = 'Connection Error. Please check Firebase Console.';
+                btn.disabled = false;
+                btn.innerText = 'Result';
+            }
+        }
+
+        function renderResults(container) {
+            const student = state.currentStudent;
+            
+            const resultsToRender = state.selectedSem === 'all' 
+                ? student.results 
+                : [student.results.find(r => r.semester === state.selectedSem)].filter(Boolean);
+
+            container.innerHTML = `
+                <div class="min-h-screen bg-slate-50 py-8 px-4">
+                    <div class="max-w-5xl mx-auto space-y-6">
+                        
+                        <div class="flex justify-between items-center print-hidden">
+                            <button id="backBtn" class="flex items-center gap-2 text-slate-500 hover:text-slate-900 font-bold text-sm transition-colors group">
+                                <i class="fas fa-arrow-left"></i> New Search
+                            </button>
+                            <button onclick="window.print()" class="bg-slate-900 text-white px-6 py-3 rounded-xl shadow-xl font-bold text-sm hover:bg-slate-800 transition-all">
+                                <i class="fas fa-print mr-2"></i> Print Transcript
+                            </button>
+                        </div>
+
+                        ${resultsToRender.map((resData, index) => {
+                            const subjects = processSubjectsForSem(resData);
+                            const sgpa = calculateSGPA(subjects);
+                            
+                            // Check if student has failed any subjects
+                            const hasFailed = subjects.some(s => s.grades === 'F' || s.grades === 'AB');
+                            
+                            return `
+                                <div class="bg-white rounded-2xl shadow-lg overflow-hidden border border-slate-200 ${state.selectedSem === 'all' ? 'semester-page mb-8' : ''}">
+                                    <!-- OFFICIAL INSTITUTIONAL HEADER -->
+                                    <div class="text-center py-12 px-6 border-b border-slate-100 font-serif bg-white header-container">
+                                        <img src="https://img.sanishtech.com/u/89d5201146b5d4c244376e95fa95b704.png" alt="University Logo" class="mx-auto h-24 w-auto mb-6">
+                                        <h1 class="text-[#0000FF] font-bold text-[13px] sm:text-base md:text-xl lg:text-[18pt] leading-tight uppercase whitespace-nowrap university-name text-center">
+                                            JAWAHARLAL NEHRU TECHNOLOGICAL UNIVERSITY HYDERABAD
+                                        </h1>
+                                        <h2 class="text-[#CC0000] font-bold text-lg md:text-2xl mt-1 uppercase text-center">
+                                            UNIVERSITY COLLEGE OF ENGINEERING MAHABUBABAD
+                                        </h2>
+                                        <p class="text-[#0000FF] font-bold text-sm md:text-lg mt-1 text-center">
+                                            Indira Nagar, Mahabubabad Dist., Telangana (India)-506101
+                                        </p>
+                                    </div>
+
+                                    <!-- Document Meta -->
+                                    <div class="bg-white p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 print-flex-row">
+                                        <div>
+                                            <h3 class="text-xl font-black uppercase tracking-tighter text-slate-800">Statement of Grades</h3>
+                                            <div class="flex flex-wrap gap-5 mt-3">
+                                                <div class="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                                    <i class="far fa-calendar"></i>
+                                                    <select onchange="window.changeSem(this.value)" class="bg-slate-50 border border-slate-200 rounded-md px-3 py-1.5 outline-none cursor-pointer text-slate-900 font-black print-hidden">
+                                                        ${student.results.map(r => `<option value="${r.semester}" ${state.selectedSem === r.semester ? 'selected' : ''}>${formatSemName(r.semester)}</option>`).join('')}
+                                                        <option value="all" ${state.selectedSem === 'all' ? 'selected' : ''}>Print All Semesters</option>
+                                                    </select>
+                                                    <span class="hidden print:inline font-black text-slate-900 text-xs">${formatSemName(resData.semester)}</span>
+                                                </div>
+                                                <span class="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                                    <i class="fas fa-graduation-cap"></i> REGULATION: <span class="text-slate-600">${student.details.regulation}</span>
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div class="text-right bg-slate-50 p-4 rounded-xl border border-slate-100 min-w-[130px]">
+                                            <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-1">College Code</p>
+                                            <p class="text-3xl font-black text-slate-900">${student.details.collegeCode || 'XX'}</p>
+                                        </div>
+                                    </div>
+
+                                    <!-- Student Info Grid -->
+                                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-px bg-slate-100 border-y border-slate-100 student-info-grid">
+                                        ${renderInfoBox("Student Name", student.details.name, "fa-user", "", "text-blue-800")}
+                                        ${renderInfoBox("Hall Ticket", student.details.rollNumber, "fa-id-card", "", "text-rose-700")}
+                                        ${renderInfoBox("Father's Name", student.details.fatherName, "fa-user-friends", "", "text-indigo-800")}
+                                        ${renderInfoBox("Branch / Specialization", student.details.branch, "fa-graduation-cap", "", "text-emerald-700")}
+                                        ${renderInfoBox("Institution", student.details.college, "fa-university", "wide", "text-slate-800")}
+                                    </div>
+
+                                    <!-- Table -->
+                                    <div class="overflow-x-auto">
+                                        <table class="w-full text-left">
+                                            <thead>
+                                                <tr class="bg-slate-50 border-b border-slate-100 text-[10px] uppercase font-black tracking-widest text-slate-400">
+                                                    <th class="px-8 py-5">Code</th>
+                                                    <th class="px-8 py-5">Subject</th>
+                                                    <th class="px-4 py-5 text-center">Int</th>
+                                                    <th class="px-4 py-5 text-center">Ext</th>
+                                                    <th class="px-4 py-5 text-center">Total</th>
+                                                    <th class="px-4 py-5 text-center">Grade</th>
+                                                    <th class="px-4 py-5 text-center">Cr</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-slate-50">
+                                                ${subjects.map(sub => `
+                                                    <tr>
+                                                        <td class="px-8 py-5 font-mono text-xs text-slate-400 font-bold">${sub.subjectCode}</td>
+                                                        <td class="px-8 py-5 font-bold text-slate-800 text-sm uppercase">${sub.subjectName}</td>
+                                                        <td class="px-4 py-4 text-center text-slate-500 font-medium">${sub.internalMarks}</td>
+                                                        <td class="px-4 py-4 text-center text-slate-500 font-medium">${sub.externalMarks}</td>
+                                                        <td class="px-4 py-4 text-center font-black text-slate-900">${sub.totalMarks}</td>
+                                                        <td class="px-4 py-4 text-center font-black text-sm ${GRADE_COLORS[sub.grades] || 'text-slate-900'}">${sub.grades}</td>
+                                                        <td class="px-4 py-4 text-center font-bold text-slate-600">${sub.credits}</td>
+                                                    </tr>
+                                                `).join('')}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <!-- Footer Stats -->
+                                    <div class="p-10 bg-white border-t border-slate-100 flex flex-col md:flex-row justify-between items-center gap-8 print-flex-row">
+                                        <div class="flex items-center gap-10">
+                                            <div class="bg-slate-900 text-white px-8 py-6 rounded-2xl shadow-xl min-w-[160px] text-center transform hover:scale-105 transition-transform duration-300">
+                                                <p class="text-[10px] font-black uppercase tracking-tighter text-slate-400 mb-2">Semester SGPA</p>
+                                                <!-- Logic: If failed, show dash instead of SGPA -->
+                                                <p class="text-5xl font-black">${hasFailed ? '-' : sgpa}</p>
+                                            </div>
+                                            <div>
+                                                <div class="flex items-center gap-2 mb-2">
+                                                    <div class="w-3 h-3 rounded-full ${(!hasFailed && sgpa > 0) ? 'bg-green-500 shadow-green-500/50' : 'bg-red-500 shadow-red-500/50'} shadow-lg animate-pulse"></div>
+                                                    <p class="text-xs font-black uppercase text-slate-400 tracking-widest">Final Status</p>
+                                                </div>
+                                                <p class="text-2xl font-black uppercase tracking-tight ${(!hasFailed && sgpa > 0) ? 'text-green-600' : 'text-red-600'}">
+                                                    ${hasFailed ? 'Failed' : (sgpa > 0 ? 'Passed / Promoted' : 'Result Incomplete')}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div class="text-right flex flex-col items-end gap-2">
+                                            <div class="flex items-center gap-2 text-slate-400 font-bold text-[10px] uppercase">
+                                                <i class="far fa-clock"></i>
+                                                <span>Report Generated: ${new Date().toLocaleDateString()}</span>
+                                            </div>
+                                            <p class="text-[10px] font-bold text-slate-400 leading-relaxed uppercase border-t border-slate-50 pt-3 italic text-right max-w-[280px]">
+                                                This is a digital transcript and does not require a seal. Verification can be done via the official portal.
+                                            </p>
+                                            
+                                            <!-- HIGHLIGHTED DEVELOPER CREDITS -->
+                                            <div class="mt-3 inline-block bg-slate-900 text-white px-3 py-1.5 rounded-md shadow-sm transform hover:scale-105 transition-all">
+                                                <p class="text-[9px] font-black uppercase tracking-widest">
+                                                    Developed By A.Abhishek & P.Spandana CSE(DATA-SCIENCE)
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('backBtn').addEventListener('click', () => { state.view = 'search'; state.currentStudent = null; render(); });
+        }
+
+        window.changeSem = (sem) => {
+            state.selectedSem = sem;
+            render();
+        }
+
+        function renderAdmin(container) {
+            container.innerHTML = `
+                <div class="min-h-screen bg-slate-950 text-white p-8">
+                    <div class="max-w-4xl mx-auto">
+                        <div class="flex justify-between items-center mb-12">
+                            <h2 class="text-3xl font-black uppercase tracking-tighter"><i class="fas fa-database text-blue-500 mr-3"></i> Cloud Manager</h2>
+                            <button id="exitAdmin" class="bg-white/10 px-6 py-2 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/20 transition-all">Exit</button>
+                        </div>
+                        <div class="bg-slate-900 p-8 rounded-3xl border border-slate-800 shadow-3xl">
+                            <textarea id="jsonInput" rows="14" class="w-full bg-black border border-slate-800 rounded-2xl p-6 font-mono text-xs text-blue-400 outline-none focus:border-blue-500/50" placeholder="Paste Student JSON here..."></textarea>
+                            <div id="uploadStatus" class="mt-4 hidden p-5 rounded-2xl text-xs font-bold border transition-all"></div>
+                            <button id="syncBtn" class="w-full mt-8 bg-blue-600 hover:bg-blue-500 text-white font-black uppercase tracking-widest py-5 rounded-2xl transition-all shadow-2xl active:scale-95">Sync to Firebase</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.getElementById('exitAdmin').addEventListener('click', () => { state.view = 'search'; render(); });
+            document.getElementById('syncBtn').addEventListener('click', async () => {
+                const input = document.getElementById('jsonInput').value;
+                const status = document.getElementById('uploadStatus');
+                const btn = document.getElementById('syncBtn');
+                if (!input.trim() || !state.user) return;
+                btn.disabled = true; btn.innerHTML = `<i class="fas fa-circle-notch fa-spin mr-2"></i> Syncing...`;
+                try {
+                    const data = JSON.parse(input);
+                    const students = Array.isArray(data) ? data : [data];
+                    for (const s of students) {
+                        const roll = s.details?.rollNumber?.toUpperCase();
+                        if (roll) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', roll), s);
+                    }
+                    status.className = "mt-4 p-5 rounded-2xl text-xs font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 block";
+                    status.innerHTML = `SUCCESS: Stored ${students.length} student record(s).`;
+                } catch (err) {
+                    status.className = "mt-4 p-5 rounded-2xl text-xs font-black bg-red-500/10 text-red-500 border border-red-500/20 block";
+                    status.innerHTML = `SYNC FAILED: ${err.message}`;
+                }
+                btn.disabled = false; btn.innerHTML = "Sync to Firebase";
+            });
+        }
+
+        // --- HELPERS ---
+        function processSubjectsForSem(semData) {
+            if (!semData) return [];
+            const map = {};
+            semData.exams.forEach(exam => { exam.subjects.forEach(sub => { map[sub.subjectCode] = { ...sub }; }); });
+            return Object.values(map);
+        }
+
+        function calculateSGPA(subjects) {
+            let pts = 0, crs = 0;
+            subjects.forEach(s => { if (s.credits > 0) { pts += (GRADE_POINTS[s.grades] || 0) * s.credits; crs += s.credits; } });
+            return crs > 0 ? (pts / crs).toFixed(2) : "0.00";
+        }
+
+        function formatSemName(sem) {
+            const [y, s] = sem.split('-');
+            const map = { '1': '1st', '2': '2nd', '3': '3rd', '4': '4th' };
+            return `${map[y] || y} Year ${map[s] || s} Sem`;
+        }
+
+        function renderInfoBox(label, value, icon, className = "", textColor = "text-slate-900") {
+            return `
+                <div class="bg-white p-5 flex items-start gap-4 ${className} info-box">
+                    <div class="text-slate-200 mt-1"><i class="fas ${icon}"></i></div>
+                    <div>
+                        <p class="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">${label}</p>
+                        <p class="font-black ${textColor} text-sm leading-none uppercase tracking-tight">${value || 'N/A'}</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        signInAnonymously(auth).then(() => {
+            onAuthStateChanged(auth, (user) => {
+                state.user = user;
+                if (user) render();
+            });
+        }).catch(() => {
+            document.getElementById('app').innerHTML = `<div class="min-h-screen flex flex-col items-center justify-center p-4 font-bold text-red-500">Access Denied. Check Firebase Console.</div>`;
+        });
+
+    </script>
+</body>
+</html>
